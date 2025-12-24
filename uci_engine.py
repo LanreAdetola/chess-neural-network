@@ -1,107 +1,128 @@
 import sys
 import json
 import numpy as np
-import tensorflow as tf
 import chess
+import tensorflow as tf
 
-# -------------------------------
-# LOAD MODEL & MOVE MAP
-# -------------------------------
+from tensorflow.keras.models import load_model
 
+# -----------------------------
+# Load model and move mapping
+# -----------------------------
 MODEL_PATH = "models/policy_model.keras"
 MOVE_MAP_PATH = "models/move_to_int.json"
 
-model = tf.keras.models.load_model(MODEL_PATH)
+model = load_model(MODEL_PATH)
 
 with open(MOVE_MAP_PATH, "r") as f:
     move_to_int = json.load(f)
 
 int_to_move = {v: k for k, v in move_to_int.items()}
 
-
-# -------------------------------
-# BOARD ENCODING (MUST MATCH TRAINING)
-# -------------------------------
-
+# -----------------------------
+# Board encoding
+# -----------------------------
 def board_to_matrix(board: chess.Board):
     matrix = np.zeros((8, 8, 12), dtype=np.float32)
-
     for square, piece in board.piece_map().items():
-        row = 7 - (square // 8)
+        row = square // 8
         col = square % 8
-        piece_type = piece.piece_type - 1
-        color_offset = 0 if piece.color else 6
-        matrix[row, col, piece_type + color_offset] = 1.0
-
+        channel = (piece.piece_type - 1) + (0 if piece.color else 6)
+        matrix[row, col, channel] = 1
     return matrix
 
+# -----------------------------
+# NN prediction helpers
+# -----------------------------
+def predict_policy(board: chess.Board):
+    x = board_to_matrix(board)[None, ...]
+    return model.predict(x, verbose=0)[0]
 
-# -------------------------------
-# NN MOVE SELECTION
-# -------------------------------
-
-def predict_move(board: chess.Board):
-    board_tensor = board_to_matrix(board)
-    board_tensor = board_tensor.reshape(1, 8, 8, 12)
-
-    probs = model.predict(board_tensor, verbose=0)[0]
-
+def predict_best_move(board: chess.Board):
+    policy = predict_policy(board)
     legal_moves = list(board.legal_moves)
-    legal_uci = {m.uci() for m in legal_moves}
 
-    # Try moves in descending NN confidence
-    for idx in np.argsort(probs)[::-1]:
-        move = int_to_move.get(idx)
-        if move in legal_uci:
-            return move
+    scored_moves = []
+    for move in legal_moves:
+        uci = move.uci()
+        if uci in move_to_int:
+            scored_moves.append((policy[move_to_int[uci]], move))
 
-    # Fallback (should almost never happen)
-    return legal_moves[0].uci()
+    if not scored_moves:
+        return legal_moves[0]
 
+    scored_moves.sort(reverse=True, key=lambda x: x[0])
+    return scored_moves[0][1]
 
-# -------------------------------
-# UCI PROTOCOL LOOP
-# -------------------------------
+def evaluate_position(board: chess.Board):
+    policy = predict_policy(board)
+    return float(np.max(policy))
 
+# -----------------------------
+# 1-Ply Search
+# -----------------------------
+def predict_best_move_1ply(board: chess.Board):
+    best_move = None
+    best_score = -1e9
+
+    for move in board.legal_moves:
+        board.push(move)
+
+        # Opponent reply
+        if not board.is_game_over():
+            opp_move = predict_best_move(board)
+            board.push(opp_move)
+            score = evaluate_position(board)
+            board.pop()
+        else:
+            score = evaluate_position(board)
+
+        board.pop()
+
+        if score > best_score:
+            best_score = score
+            best_move = move
+
+    return best_move
+
+# -----------------------------
+# UCI loop
+# -----------------------------
 def main():
     board = chess.Board()
 
-    while True:
-        line = sys.stdin.readline().strip()
+    print("id name NNChessBot")
+    print("id author YourName")
+    print("uciok")
+    sys.stdout.flush()
 
-        if line == "uci":
+    while True:
+        command = sys.stdin.readline().strip()
+
+        if command == "uci":
             print("id name NNChessBot")
             print("id author YourName")
             print("uciok")
 
-        elif line == "isready":
+        elif command == "isready":
             print("readyok")
 
-        elif line.startswith("position"):
-            parts = line.split()
-
-            if "startpos" in parts:
-                board.reset()
-                moves_index = parts.index("startpos") + 1
-            elif "fen" in parts:
-                fen_index = parts.index("fen") + 1
-                fen = " ".join(parts[fen_index:fen_index + 6])
-                board.set_fen(fen)
-                moves_index = fen_index + 6
-            else:
-                continue
-
-            if moves_index < len(parts) and parts[moves_index] == "moves":
-                for move in parts[moves_index + 1:]:
+        elif command.startswith("position"):
+            board.reset()
+            parts = command.split()
+            if "moves" in parts:
+                move_index = parts.index("moves") + 1
+                for move in parts[move_index:]:
                     board.push_uci(move)
 
-        elif line.startswith("go"):
-            move = predict_move(board)
-            print(f"bestmove {move}")
+        elif command.startswith("go"):
+            move = predict_best_move_1ply(board)
+            print(f"bestmove {move.uci()}")
 
-        elif line == "quit":
+        elif command == "quit":
             break
 
+        sys.stdout.flush()
 
 if __name__ == "__main__":
     main()
