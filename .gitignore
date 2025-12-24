@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.so
+
+# Virtual environments
+venv/
+.env/
+.venv/
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+
+# Training artifacts (large / reproducible)
+models/*.keras
+models/*.h5
+models/*.ckpt
+models/*.pb
+
+# Move vocab is REQUIRED for inference → DO NOT ignore
+# models/move_to_int.json
+
+# Raw datasets (too large for GitHub)
+data/*.pgn
+data/**/*.pgn
+
+# Logs
+*.log
+
+# Azure ML / Jupyter
+.ipynb_checkpoints/
+.azureml/
+outputs/
+logs/
+
+# Temporary files
+tmp/
